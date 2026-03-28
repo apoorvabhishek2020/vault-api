@@ -1,24 +1,45 @@
-from core.adapters.in_memory_repository import InMemoryTransactionRepository
-from core.use_cases.get_transactions import GetTransactionsUseCase
+from typing import Generator
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
+# 1. Import our Infrastructure and Adapters
+from core.infrastructure.database import SessionLocal, engine, Base
+from core.adapters.sql_repository import SqlAlchemyTransactionRepository
+
+# 2. Import our Core Use Cases
 from core.use_cases.record_transaction import RecordTransactionUseCase
+from core.use_cases.get_transactions import GetTransactionsUseCase
+from core.domain.interfaces import ITransactionRepository
 
-# Singleton instance for local development persistence
-_repository = InMemoryTransactionRepository()
+# Create the SQLite tables automatically (This generates the vault.db file)
+Base.metadata.create_all(bind=engine)
 
-def get_transaction_use_case() -> RecordTransactionUseCase:
+def get_db() -> Generator[Session, None, None]:
     """
-    Injects the configured transaction repository into the Record Use Case.
-
-    Returns:
-        RecordTransactionUseCase: The use case configured for write operations.
+    FastAPI Dependency: Yields a database session for a single HTTP request,
+    ensuring it is safely closed afterward to prevent memory leaks.
     """
-    return RecordTransactionUseCase(repository=_repository)
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
-def get_fetch_transactions_use_case() -> GetTransactionsUseCase:
+def get_repository(db: Session = Depends(get_db)) -> ITransactionRepository:
     """
-    Injects the configured transaction repository into the Get Use Case.
+    The Factory: Instantiates the SQL Adapter with the current DB session.
+    If we ever switch to PostgreSQL, we only change the import at the top of this file!
+    """
+    return SqlAlchemyTransactionRepository(session=db)
 
-    Returns:
-        GetTransactionsUseCase: The use case configured for read operations.
-    """
-    return GetTransactionsUseCase(repository=_repository)
+def get_transaction_use_case(
+    repo: ITransactionRepository = Depends(get_repository)
+) -> RecordTransactionUseCase:
+    """Injects the SQL repository into the Write Use Case."""
+    return RecordTransactionUseCase(repository=repo)
+
+def get_fetch_transactions_use_case(
+    repo: ITransactionRepository = Depends(get_repository)
+) -> GetTransactionsUseCase:
+    """Injects the SQL repository into the Read Use Case."""
+    return GetTransactionsUseCase(repository=repo)
